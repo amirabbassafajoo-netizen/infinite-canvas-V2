@@ -1,3 +1,4 @@
+
 name: Infinite Canvas V2 Android Build
 
 on:
@@ -17,7 +18,15 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Extract project ZIP
+      - name: Extract first ZIP
         run: |
           unzip -q InfiniteCanvas-GitHub-Build-v1.1.zip -d extracted
-          find extracted -type f | head -50
+
+      - name: Extract inner ZIP
+        run: |
+          find extracted -name "InfiniteCanvas-GitHub-Build.zip" -exec unzip -q {} -d project \;
+
+      - name: List project files
+        run: |
+          find project -type f | head -100
+          
