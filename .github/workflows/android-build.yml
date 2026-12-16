@@ -1,71 +1,125 @@
 
-name: Infinite Canvas V2 - Build APK
+name: Infinite Canvas Android Build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract outer ZIP
-        run: |
-          unzip -q InfiniteCanvas-GitHub-Build-v1.1.zip -d extracted
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
-      - name: Extract inner ZIP
+      - name: Extract outer ZIP
+        shell: bash
         run: |
-          INNER_ZIP=$(find extracted -name "InfiniteCanvas-GitHub-Build.zip" | head -1)
-          test -n "$INNER_ZIP"
-          mkdir -p project
-          unzip -q "$INNER_ZIP" -d project
+          set -e
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f \
+            -name 'InfiniteCanvas-GitHub-Build*.zip' \
+            -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Outer project ZIP was not found."
+            exit 1
+          fi
+
+          echo "Found: $ZIP_FILE"
+
+          mkdir -p outer-extracted
+          unzip -q "$ZIP_FILE" -d outer-extracted
+
+      - name: Extract inner project ZIP
+        shell: bash
+        run: |
+          set -e
+
+          INNER_ZIP=$(find outer-extracted -type f \
+            -name 'InfiniteCanvas-GitHub-Build.zip' \
+            -print -quit)
+
+          if [ -z "$INNER_ZIP" ]; then
+            echo "ERROR: Inner project ZIP was not found."
+            find outer-extracted -maxdepth 4 -type f
+            exit 1
+          fi
+
+          echo "Found inner ZIP: $INNER_ZIP"
+
+          mkdir -p project-extracted
+          unzip -q "$INNER_ZIP" -d project-extracted
 
       - name: Locate Android project
+        shell: bash
         run: |
-          PROJECT_DIR="project/InfiniteCanvas"
-          test -f "$PROJECT_DIR/settings.gradle.kts"
-          test -f "$PROJECT_DIR/app/build.gradle.kts"
+          set -e
+
+          SETTINGS_FILE=$(find project-extracted -type f \
+            -name 'settings.gradle.kts' \
+            -print -quit)
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle.kts was not found."
+            find project-extracted -maxdepth 5 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+
+          echo "Android project: $PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Prepare Gradle
-        working-directory: project/InfiniteCanvas
+      - name: Configure Android SDK
+        shell: bash
         run: |
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-          else
-            DIST_URL=$(grep '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties | sed 's/^distributionUrl=//' | sed 's/\\:/:/g')
-            DIST_FILE="${DIST_URL##*/}"
-            GRADLE_VERSION="${DIST_FILE%-bin.zip}"
-            curl -fsSL "$DIST_URL" -o "$RUNNER_TEMP/gradle.zip"
-            unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-            echo "$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
+          set -e
+          echo "Android SDK: $ANDROID_HOME"
+
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "ERROR: Android SDK not found."
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/local.properties" ]; then
+            echo "sdk.dir=$ANDROID_HOME" > "$PROJECT_DIR/local.properties"
           fi
 
       - name: Build Debug APK
-        working-directory: project/InfiniteCanvas
+        shell: bash
         run: |
-          if [ -f gradlew ]; then
-            ./gradlew --no-daemon assembleDebug
-          else
-            gradle --no-daemon assembleDebug
-          fi
+          set -e
+          cd "$PROJECT_DIR"
+
+          gradle --no-daemon \
+            --stacktrace \
+            clean \
+            assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: InfiniteCanvas-V2-APK
-          path: project/InfiniteCanvas/app/build/outputs/apk/debug/*.apk
+          name: Infinite-Canvas-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          
+          retention-days: 14
